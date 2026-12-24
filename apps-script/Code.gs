@@ -55,7 +55,22 @@ function doPost(e) {
   }
 }
 
+// Anyone can post to this address, so nothing typed is trusted. One plain address only: a list
+// ("a@x.com,b@y.com") would mail everyone on it.
+function isOneAddress(email) {
+  return typeof email === 'string' && email.length <= 254
+    && /^[A-Za-z0-9_][A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]*(\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(email);
+}
+
+// The only typed text a welcome email carries: one short word of letters, or "there".
+function greetingName(name) {
+  const first = String(name || '').trim().split(/\s+/)[0];
+  return /^[\p{L}\p{M}'’-]{1,20}$/u.test(first) ? first : 'there';
+}
+
 function handleRegistration(data) {
+  if (!isOneAddress(data.email)) return respond({ success: false, error: 'bad_email' });
+
   const sheet = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Testers');
 
   // Check for duplicate email
@@ -110,6 +125,7 @@ function handleDownload(data) {
 // the first email on the list, so it carries the unsubscribe route and postal address like
 // every list email. Replies route to the support group (OWNER_EMAIL), not a personal line.
 function sendWelcomeEmail(name, email) {
+  const greeting = greetingName(name);
   const subject = 'Your BidVision download';
   const htmlBody = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; color: #2A2A28;">
@@ -119,7 +135,7 @@ function sendWelcomeEmail(name, email) {
         </h1>
       </div>
 
-      <p>Hey ${name},</p>
+      <p>Hey ${greeting},</p>
 
       <p>Thanks for signing up. BidVision is a search tool for your bid sheet: it finds the trips that fit your schedule and preferences.</p>
 
@@ -137,7 +153,7 @@ function sendWelcomeEmail(name, email) {
   `;
 
   const plainBody = [
-    `Hey ${name},`,
+    `Hey ${greeting},`,
     ``,
     `Thanks for signing up. BidVision is a search tool for your bid sheet: it finds the trips that fit your schedule and preferences.`,
     ``,
