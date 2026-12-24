@@ -51,7 +51,8 @@ function doPost(e) {
         return respond({ success: false, error: 'Unknown action' });
     }
   } catch (err) {
-    return respond({ success: false, error: err.message });
+    console.error(err);
+    return respond({ success: false, error: 'failed' });
   }
 }
 
@@ -62,36 +63,51 @@ function isOneAddress(email) {
     && /^[A-Za-z0-9_][A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]*(\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(email);
 }
 
+// Typed text on its way into the sheet or an alert: one line, limited length, starting with a
+// letter or digit. Google Sheets runs a value that starts with "=" or "+" as a formula.
+function cleanText(value, max) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\s\p{C}]+/gu, ' ').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, max).trim();
+}
+
 function handleRegistration(data) {
-  if (!isOneAddress(data.email)) return respond({ success: false, error: 'bad_email' });
+  const email = data.email;
+  // The live page can't see a refusal, so an odd name (an emoji, say) is saved without the name.
+  const typedName = typeof data.name === 'string' && data.name.trim();
+  const name = typedName ? cleanText(data.name, 80) || '(no name)' : '';
+  const platform = cleanText(data.platform, 40);
+  // Any three capitals, not the page's list, so a base added to the page works here too.
+  const base = /^[A-Z]{3}$/.test(data.base) ? data.base : '';
+  if (!isOneAddress(email)) return respond({ success: false, error: 'bad_email' });
+  if (!name || !base) return respond({ success: false, error: 'missing_fields' });
 
   const sheet = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Testers');
 
   // Check for duplicate email
-  const emails = sheet.getRange('H2:H').getValues().flat().filter(String);
-  const isDuplicate = emails.some(e => e.toLowerCase() === data.email.toLowerCase());
+  const emails = sheet.getRange('H2:H').getValues().flat().map(e => String(e).trim().toLowerCase());
+  const isDuplicate = emails.includes(email.toLowerCase());
 
   if (!isDuplicate) {
     // Write to sheet: Name | Base | Platform | Status | Registered | BP1 | BP2 | Email | Phone | SMS | Code Used | Notes
     // Platform is detected by the page, not asked. Phone, SMS and Code Used are columns from the
     // original beta sheet; the form no longer fills them. Notes records the consent basis.
     sheet.appendRow([
-      data.name,
-      data.base,
-      data.platform || '',
+      name,
+      base,
+      platform,
       'Subscribed',
       new Date().toISOString(),
       '',  // BP1 Engaged
       '',  // BP2 Engaged
-      data.email,
-      data.phone || '',
-      data.smsOptIn ? 'Yes' : 'No',
+      email,
+      '',    // Phone
+      'No',  // SMS
       '',  // Code Used
       'Opted in via /beta signup (updates + marketing), ' + new Date().toISOString().slice(0, 10),  // Notes
     ]);
 
-    sendWelcomeEmail(data.email);
-    notifyOwner(data.name, data.base, data.email, data.platform);
+    sendWelcomeEmail(email);
+    notifyOwner(name, base, email, platform);
   }
 
   return respond({ success: true });
@@ -108,9 +124,9 @@ function handleDownload(data) {
   }
   sheet.appendRow([
     new Date().toISOString(),
-    data.email || '(unknown)',
-    data.platform || '',
-    data.version || '',
+    isOneAddress(data.email) ? data.email : '(unknown)',
+    cleanText(data.platform, 40),
+    cleanText(data.version, 40),
   ]);
   return respond({ success: true });
 }
