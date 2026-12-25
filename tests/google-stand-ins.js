@@ -76,7 +76,7 @@ function load(options = {}) {
   const world = {
     testers, sheets, sent: [], alerts: [], waiting: [], held: false,
     mailFails: !!options.mailFails, lockBusy: !!options.lockBusy, unflushed: false,
-    properties: {},
+    properties: {}, today: '2027-03-01',
   };
   const sandbox = {
     console: { log() {}, error() {}, warn() {} },
@@ -107,6 +107,7 @@ function load(options = {}) {
       }),
     },
     Utilities: {
+      formatDate: () => world.today,
       getUuid: () => crypto.randomUUID(),
       computeHmacSha256Signature: (value, key) =>
         [...crypto.createHmac('sha256', key).update(value).digest()].map(b => (b > 127 ? b - 256 : b)),

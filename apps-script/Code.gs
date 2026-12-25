@@ -33,6 +33,9 @@ const CONFIG = {
   // still contains the placeholder.
   MAILING_ADDRESS: 'FoxFinch Adaptations LLC, 502 W 7th St, Ste 100, Erie, PA 16502',
   DOWNLOAD_URL: 'https://bidvision.app/beta',
+  // Anyone can post an address, so this is how many strangers one person could mail in a day.
+  // Signups past it are still saved, marked "Welcome email not sent".
+  WELCOME_LIMIT: 100,
   BIDSHEET_URL: 'https://jetnet.aa.com/sites/inflight/SitePageModern/335174/current-archive-bid-sheets',
 };
 
@@ -88,6 +91,15 @@ function handleRegistration(data) {
   const isDuplicate = emails.includes(email.toLowerCase());
 
   if (!isDuplicate) {
+    let turn;  // this signup's place among today's welcome emails, 0 if it can't be counted
+    try {
+      turn = withLock(countWelcome);
+    } catch (err) {
+      console.error(err);
+      turn = 0;
+    }
+    const welcome = turn >= 1 && turn <= CONFIG.WELCOME_LIMIT;
+
     // Write to sheet: Name | Base | Platform | Status | Registered | BP1 | BP2 | Email | Phone | SMS | Code Used | Notes
     // Platform is detected by the page, not asked. Phone, SMS and Code Used are columns from the
     // original beta sheet; the form no longer fills them. Notes records the consent basis.
@@ -103,14 +115,37 @@ function handleRegistration(data) {
       '',    // Phone
       'No',  // SMS
       '',  // Code Used
-      'Opted in via /beta signup (updates + marketing), ' + new Date().toISOString().slice(0, 10),  // Notes
+      'Opted in via /beta signup (updates + marketing), ' + new Date().toISOString().slice(0, 10)
+        + (welcome ? '' : '; Welcome email not sent'),  // Notes
     ]);
 
-    sendWelcomeEmail(email);
-    notifyOwner(name, base, email, platform);
+    if (welcome) sendWelcomeEmail(email);
+    if (turn <= CONFIG.WELCOME_LIMIT) notifyOwner(name, base, email, platform, welcome);
+    else if (turn === CONFIG.WELCOME_LIMIT + 1) notifyOwnerOfLimit();
   }
 
   return respond({ success: true });
+}
+
+// Counts one more new signup today (New York time) and returns which one it is.
+function countWelcome() {
+  const props = PropertiesService.getScriptProperties();
+  const today = Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd');
+  const [day, count] = (props.getProperty('WELCOMES') || '').split(' ');
+  const turn = day === today ? Number(count) + 1 : 1;
+  props.setProperty('WELCOMES', `${today} ${turn}`);
+  return turn;
+}
+
+// One request at a time.
+function withLock(work) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('busy');
+  try {
+    return work();
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // Logs a download-button click: who (email) downloaded what (platform + version) when.
@@ -195,7 +230,7 @@ function forAlert(text) {
   return text.replace(/[^\p{L}\p{M} '’.()\/-]+/gu, ' ').replace(/([.\/])(?=\S)/g, '$1 ').replace(/ +/g, ' ').trim();
 }
 
-function notifyOwner(name, base, email, platform) {
+function notifyOwner(name, base, email, platform, welcomed) {
   name = forAlert(name);
   platform = forAlert(platform);
   // An address may hold "/" or "?", enough to look like a link. Those few are left to the tracker.
@@ -209,7 +244,23 @@ function notifyOwner(name, base, email, platform) {
       `  Email: ${email}`,
       `  Base: ${base}`,
       `  Platform (detected): ${platform || 'Unknown'}`,
-      `  Welcome email: sent (download link, bid sheet route, feedback ask)`,
+      welcomed
+        ? `  Welcome email: sent (download link, bid sheet route, feedback ask)`
+        : `  Welcome email: NOT SENT (see the script's executions log)`,
+      ``,
+      `View tracker: https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/edit`,
+    ].join('\n'),
+  });
+}
+
+function notifyOwnerOfLimit() {
+  MailApp.sendEmail({
+    to: CONFIG.NOTIFY_EMAIL,
+    subject: `BidVision list: ${CONFIG.WELCOME_LIMIT} welcome emails sent today, no more until tomorrow`,
+    body: [
+      `Signups are still being saved. Each one from here on has "Welcome email not sent" in its Notes,`,
+      `and there are no more alerts today. If the names or addresses look odd, someone may be`,
+      `posting other people's addresses.`,
       ``,
       `View tracker: https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/edit`,
     ].join('\n'),

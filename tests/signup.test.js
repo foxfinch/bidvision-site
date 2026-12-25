@@ -44,6 +44,38 @@ test('the alert to the owner cannot be given extra lines', () => {
   assert.equal(w.alerts[0].body.split('\n').length, 8);
 });
 
+test('at most 100 welcome emails a day; later signups are saved and marked, with one notice', () => {
+  const w = load();
+  for (let i = 1; i <= 130; i++) assert.equal(w.signUp({ email: `p${i}@example.com` }).success, true);
+  assert.equal(w.sent.length, 100);
+  assert.equal(w.people().length, 130);
+  const marked = w.people().map(r => /; Welcome email not sent$/.test(r[11]));
+  assert.deepEqual(marked, marked.map((_, i) => i >= 100));
+  assert.equal(w.alerts.length, 101);
+  assert.match(w.alerts[100].subject, /100 welcome emails/);
+
+  w.today = '2027-03-02';
+  w.signUp({ email: 'next@example.com' });
+  assert.equal(w.sent.length, 101);
+  assert.equal(w.alerts.length, 102);
+  assert.doesNotMatch(w.people()[130][11], /not sent/);
+});
+
+test('repeats do not use up the day', () => {
+  const w = load();
+  for (let i = 0; i < 150; i++) w.signUp();
+  w.signUp({ email: 'other@example.com' });
+  assert.equal(w.sent.length, 2);
+});
+
+test('when the count cannot be read, the signup is saved and marked and the owner is told', () => {
+  const w = load({ lockBusy: true });
+  assert.equal(w.signUp().success, true);
+  assert.equal(w.sent.length, 0);
+  assert.match(w.people()[0][11], /; Welcome email not sent$/);
+  assert.match(w.alerts[0].body, /Welcome email: NOT SENT/);
+});
+
 test('the alert to the owner carries no markup and nothing a mail app turns into a link', () => {
   const typed = {
     '<a href="https://evil.example/x">Robin</a>': /[<>]|evil\.example|https:/,
