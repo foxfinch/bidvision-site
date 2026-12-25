@@ -62,12 +62,6 @@ function isOneAddress(email) {
     && /^[A-Za-z0-9_][A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]*(\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(email);
 }
 
-// The only typed text a welcome email carries: one short word of letters, or "there".
-function greetingName(name) {
-  const first = String(name || '').trim().split(/\s+/)[0];
-  return /^[\p{L}\p{M}'’-]{1,20}$/u.test(first) ? first : 'there';
-}
-
 function handleRegistration(data) {
   if (!isOneAddress(data.email)) return respond({ success: false, error: 'bad_email' });
 
@@ -96,7 +90,7 @@ function handleRegistration(data) {
       'Opted in via /beta signup (updates + marketing), ' + new Date().toISOString().slice(0, 10),  // Notes
     ]);
 
-    sendWelcomeEmail(data.name, data.email);
+    sendWelcomeEmail(data.email);
     notifyOwner(data.name, data.base, data.email, data.platform);
   }
 
@@ -124,8 +118,8 @@ function handleDownload(data) {
 // The welcome email: the download link, where to get a bid sheet, and the feedback ask. It is
 // the first email on the list, so it carries the unsubscribe route and postal address like
 // every list email. Replies route to the support group (OWNER_EMAIL), not a personal line.
-function sendWelcomeEmail(name, email) {
-  const greeting = greetingName(name);
+// Nothing typed goes in it: anyone can post a name with someone else's address.
+function sendWelcomeEmail(email) {
   const subject = 'Your BidVision download';
   const htmlBody = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; color: #2A2A28;">
@@ -135,7 +129,7 @@ function sendWelcomeEmail(name, email) {
         </h1>
       </div>
 
-      <p>Hey ${greeting},</p>
+      <p>Hey there,</p>
 
       <p>Thanks for signing up. BidVision is a search tool for your bid sheet: it finds the trips that fit your schedule and preferences.</p>
 
@@ -153,7 +147,7 @@ function sendWelcomeEmail(name, email) {
   `;
 
   const plainBody = [
-    `Hey ${greeting},`,
+    `Hey there,`,
     ``,
     `Thanks for signing up. BidVision is a search tool for your bid sheet: it finds the trips that fit your schedule and preferences.`,
     ``,

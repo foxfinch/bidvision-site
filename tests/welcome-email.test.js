@@ -41,16 +41,16 @@ test('one signup mails one address only', () => {
   }
 });
 
-test('ordinary people are greeted by first name', () => {
-  for (const [name, greeting] of [
-    ['Robin', 'Robin'], ['Robin Example', 'Robin'], ["D'Arcy Example", "D'Arcy"],
-    ['Mary-Kate', 'Mary-Kate'], ['Zoë', 'Zoë'], ['J.R.', 'there'], [undefined, 'there'],
-  ]) {
+test('everyone gets the same email, whatever name was typed', () => {
+  const plain = load();
+  plain.signUp({ name: 'Robin' });
+  for (const name of ['your-account-locked', '您的帐户已被锁定请立即致电我们的客服中心', 'Zoë', 'J.R.']) {
     const w = load();
     assert.equal(w.signUp({ name }).success, true);
-    assert.ok(w.sent[0].body.startsWith(`Hey ${greeting},`));
-    assert.ok(w.sent[0].html.includes(`<p>Hey ${greeting},</p>`));
+    assert.deepEqual(w.sent, plain.sent);
   }
+  assert.ok(plain.sent[0].body.startsWith('Hey there,\n'));
+  assert.ok(plain.sent[0].html.includes('<p>Hey there,</p>'));
 });
 
 test('ordinary addresses are accepted', () => {
