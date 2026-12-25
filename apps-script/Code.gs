@@ -33,6 +33,9 @@ const CONFIG = {
   // still contains the placeholder.
   MAILING_ADDRESS: 'FoxFinch Adaptations LLC, 502 W 7th St, Ste 100, Erie, PA 16502',
   DOWNLOAD_URL: 'https://bidvision.app/beta',
+  // Anyone can post an address, so this is how many strangers one person could mail in a day.
+  // Signups past it are still saved, marked "Welcome email not sent".
+  WELCOME_LIMIT: 100,
   BIDSHEET_URL: 'https://jetnet.aa.com/sites/inflight/SitePageModern/335174/current-archive-bid-sheets',
 };
 
@@ -51,41 +54,98 @@ function doPost(e) {
         return respond({ success: false, error: 'Unknown action' });
     }
   } catch (err) {
-    return respond({ success: false, error: err.message });
+    console.error(err);
+    return respond({ success: false, error: 'failed' });
   }
 }
 
+// Anyone can post to this address, so nothing typed is trusted. One plain address only: a list
+// ("a@x.com,b@y.com") would mail everyone on it.
+function isOneAddress(email) {
+  return typeof email === 'string' && email.length <= 254
+    && /^[A-Za-z0-9_][A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]*(\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(email);
+}
+
+// Typed text on its way into the sheet or an alert: one line, limited length, starting with a
+// letter or digit. Google Sheets runs a value that starts with "=" or "+" as a formula.
+function cleanText(value, max) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\s\p{C}]+/gu, ' ').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, max).trim();
+}
+
 function handleRegistration(data) {
+  const email = data.email;
+  // The live page can't see a refusal, so an odd name (an emoji, say) is saved without the name.
+  const typedName = typeof data.name === 'string' && data.name.trim();
+  const name = typedName ? cleanText(data.name, 80) || '(no name)' : '';
+  const platform = cleanText(data.platform, 40);
+  // Any three capitals, not the page's list, so a base added to the page works here too.
+  const base = /^[A-Z]{3}$/.test(data.base) ? data.base : '';
+  if (!isOneAddress(email)) return respond({ success: false, error: 'bad_email' });
+  if (!name || !base) return respond({ success: false, error: 'missing_fields' });
+
   const sheet = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Testers');
 
   // Check for duplicate email
-  const emails = sheet.getRange('H2:H').getValues().flat().filter(String);
-  const isDuplicate = emails.some(e => e.toLowerCase() === data.email.toLowerCase());
+  const emails = sheet.getRange('H2:H').getValues().flat().map(e => String(e).trim().toLowerCase());
+  const isDuplicate = emails.includes(email.toLowerCase());
 
   if (!isDuplicate) {
+    let turn;  // this signup's place among today's welcome emails, 0 if it can't be counted
+    try {
+      turn = withLock(countWelcome);
+    } catch (err) {
+      console.error(err);
+      turn = 0;
+    }
+    const welcome = turn >= 1 && turn <= CONFIG.WELCOME_LIMIT;
+
     // Write to sheet: Name | Base | Platform | Status | Registered | BP1 | BP2 | Email | Phone | SMS | Code Used | Notes
     // Platform is detected by the page, not asked. Phone, SMS and Code Used are columns from the
     // original beta sheet; the form no longer fills them. Notes records the consent basis.
     sheet.appendRow([
-      data.name,
-      data.base,
-      data.platform || '',
+      name,
+      base,
+      platform,
       'Subscribed',
       new Date().toISOString(),
       '',  // BP1 Engaged
       '',  // BP2 Engaged
-      data.email,
-      data.phone || '',
-      data.smsOptIn ? 'Yes' : 'No',
+      email,
+      '',    // Phone
+      'No',  // SMS
       '',  // Code Used
-      'Opted in via /beta signup (updates + marketing), ' + new Date().toISOString().slice(0, 10),  // Notes
+      'Opted in via /beta signup (updates + marketing), ' + new Date().toISOString().slice(0, 10)
+        + (welcome ? '' : '; Welcome email not sent'),  // Notes
     ]);
 
-    sendWelcomeEmail(data.name, data.email);
-    notifyOwner(data.name, data.base, data.email, data.platform);
+    if (welcome) sendWelcomeEmail(email);
+    if (turn <= CONFIG.WELCOME_LIMIT) notifyOwner(name, base, email, platform, welcome);
+    else if (turn === CONFIG.WELCOME_LIMIT + 1) notifyOwnerOfLimit();
   }
 
   return respond({ success: true });
+}
+
+// Counts one more new signup today (New York time) and returns which one it is.
+function countWelcome() {
+  const props = PropertiesService.getScriptProperties();
+  const today = Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd');
+  const [day, count] = (props.getProperty('WELCOMES') || '').split(' ');
+  const turn = day === today ? Number(count) + 1 : 1;
+  props.setProperty('WELCOMES', `${today} ${turn}`);
+  return turn;
+}
+
+// One request at a time.
+function withLock(work) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('busy');
+  try {
+    return work();
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // Logs a download-button click: who (email) downloaded what (platform + version) when.
@@ -99,9 +159,9 @@ function handleDownload(data) {
   }
   sheet.appendRow([
     new Date().toISOString(),
-    data.email || '(unknown)',
-    data.platform || '',
-    data.version || '',
+    isOneAddress(data.email) ? data.email : '(unknown)',
+    cleanText(data.platform, 40),
+    cleanText(data.version, 40),
   ]);
   return respond({ success: true });
 }
@@ -109,7 +169,8 @@ function handleDownload(data) {
 // The welcome email: the download link, where to get a bid sheet, and the feedback ask. It is
 // the first email on the list, so it carries the unsubscribe route and postal address like
 // every list email. Replies route to the support group (OWNER_EMAIL), not a personal line.
-function sendWelcomeEmail(name, email) {
+// Nothing typed goes in it: anyone can post a name with someone else's address.
+function sendWelcomeEmail(email) {
   const subject = 'Your BidVision download';
   const htmlBody = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; color: #2A2A28;">
@@ -119,7 +180,7 @@ function sendWelcomeEmail(name, email) {
         </h1>
       </div>
 
-      <p>Hey ${name},</p>
+      <p>Hey there,</p>
 
       <p>Thanks for signing up. BidVision is a search tool for your bid sheet: it finds the trips that fit your schedule and preferences.</p>
 
@@ -137,7 +198,7 @@ function sendWelcomeEmail(name, email) {
   `;
 
   const plainBody = [
-    `Hey ${name},`,
+    `Hey there,`,
     ``,
     `Thanks for signing up. BidVision is a search tool for your bid sheet: it finds the trips that fit your schedule and preferences.`,
     ``,
@@ -163,7 +224,17 @@ function sendWelcomeEmail(name, email) {
   });
 }
 
-function notifyOwner(name, base, email, platform) {
+// Typed text for the owner's alert: letters and plain punctuation, with a space after every dot
+// and slash, because mail apps turn "evil.example/x" into a live link by themselves.
+function forAlert(text) {
+  return text.replace(/[^\p{L}\p{M} '’.()\/-]+/gu, ' ').replace(/([.\/])(?=\S)/g, '$1 ').replace(/ +/g, ' ').trim();
+}
+
+function notifyOwner(name, base, email, platform, welcomed) {
+  name = forAlert(name);
+  platform = forAlert(platform);
+  // An address may hold "/" or "?", enough to look like a link. Those few are left to the tracker.
+  if (!/^[\w.+'-]+@/.test(email)) email = '(unusual, see the tracker)';
   MailApp.sendEmail({
     to: CONFIG.NOTIFY_EMAIL,
     subject: `BidVision list: new signup (${name}, ${base})`,
@@ -173,7 +244,23 @@ function notifyOwner(name, base, email, platform) {
       `  Email: ${email}`,
       `  Base: ${base}`,
       `  Platform (detected): ${platform || 'Unknown'}`,
-      `  Welcome email: sent (download link, bid sheet route, feedback ask)`,
+      welcomed
+        ? `  Welcome email: sent (download link, bid sheet route, feedback ask)`
+        : `  Welcome email: NOT SENT (see the script's executions log)`,
+      ``,
+      `View tracker: https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/edit`,
+    ].join('\n'),
+  });
+}
+
+function notifyOwnerOfLimit() {
+  MailApp.sendEmail({
+    to: CONFIG.NOTIFY_EMAIL,
+    subject: `BidVision list: ${CONFIG.WELCOME_LIMIT} welcome emails sent today, no more until tomorrow`,
+    body: [
+      `Signups are still being saved. Each one from here on has "Welcome email not sent" in its Notes,`,
+      `and there are no more alerts today. If the names or addresses look odd, someone may be`,
+      `posting other people's addresses.`,
       ``,
       `View tracker: https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/edit`,
     ].join('\n'),
