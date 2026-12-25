@@ -44,6 +44,36 @@ test('the alert to the owner cannot be given extra lines', () => {
   assert.equal(w.alerts[0].body.split('\n').length, 8);
 });
 
+test('the alert to the owner carries no markup and nothing a mail app turns into a link', () => {
+  const typed = {
+    '<a href="https://evil.example/x">Robin</a>': /[<>]|evil\.example|https:/,
+    'https://evil.example/login': /evil\.example|https:/,
+    'www.evil.example': /evil\.example|www\.evil/,
+    'evil。example/x': /evil。|example\/x/,
+    'x@evil.example': /evil\.example|x@/,
+    'Call 555-010-0199': /555/,
+  };
+  for (const [text, bad] of Object.entries(typed)) {
+    const w = load();
+    w.signUp({ name: text, platform: text });
+    assert.doesNotMatch(w.alerts[0].subject, bad);
+    assert.doesNotMatch(w.alerts[0].body.replace(/https:\/\/docs\.google\.com\S+/, ''), bad);
+  }
+  const w = load();
+  w.signUp({ email: 'evil.example/login?x=1@example.com' });
+  assert.doesNotMatch(w.alerts[0].body, /evil\.example/);
+  assert.equal(w.people()[0][7], 'evil.example/login?x=1@example.com');
+});
+
+test('the alert still reads normally for a normal signup', () => {
+  const w = load();
+  w.signUp({ name: "Zoë D'Arcy-Example", platform: 'macOS (Apple Silicon)' });
+  assert.equal(w.alerts[0].subject, "BidVision list: new signup (Zoë D'Arcy-Example, PHL)");
+  for (const line of ['  Email: robin@example.com', '  Platform (detected): macOS (Apple Silicon)']) {
+    assert.ok(w.alerts[0].body.split('\n').includes(line), line);
+  }
+});
+
 test('an odd value already in the list does not stop later signups', () => {
   const w = load({ testers: [row(123, 'Subscribed'), row(true, 'Subscribed'), row('', '')] });
   assert.equal(w.signUp().success, true);

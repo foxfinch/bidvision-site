@@ -189,7 +189,17 @@ function sendWelcomeEmail(email) {
   });
 }
 
+// Typed text for the owner's alert: letters and plain punctuation, with a space after every dot
+// and slash, because mail apps turn "evil.example/x" into a live link by themselves.
+function forAlert(text) {
+  return text.replace(/[^\p{L}\p{M} '’.()\/-]+/gu, ' ').replace(/([.\/])(?=\S)/g, '$1 ').replace(/ +/g, ' ').trim();
+}
+
 function notifyOwner(name, base, email, platform) {
+  name = forAlert(name);
+  platform = forAlert(platform);
+  // An address may hold "/" or "?", enough to look like a link. Those few are left to the tracker.
+  if (!/^[\w.+'-]+@/.test(email)) email = '(unusual, see the tracker)';
   MailApp.sendEmail({
     to: CONFIG.NOTIFY_EMAIL,
     subject: `BidVision list: new signup (${name}, ${base})`,
